@@ -54,7 +54,7 @@ func TestBrowse(t *testing.T) {
 	})
 
 	if a.browse == nil {
-		t.Fatalf("browser not open: %q", a.cmd.msg)
+		t.Fatalf("browser not open: %q", a.cmd.last())
 	}
 
 	got := browseNames(a.browse)

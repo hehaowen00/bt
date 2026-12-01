@@ -1,18 +1,19 @@
 package app
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/gdamore/tcell/v2"
 )
 
-// The command line is the bottom row, as in Neovim: it reports what happened,
-// errors included, and every question the program asks is typed there.
+// Every question the program asks is typed into the palette, a box floating
+// over the screen; what happened, errors included, is reported in toasts in
+// the bottom corner that fade after a few seconds.
 
 // lineEdit is text being typed.
 type lineEdit struct {
@@ -121,26 +122,28 @@ type prompt struct {
 	confirm bool
 }
 
+// cmdline is what the user is asked, in the palette, and what they are
+// told, in toasts.
 type cmdline struct {
-	msg    string
-	kind   msgKind
+	toasts []toast
 	prompt *prompt
+	now    func() time.Time // time.Now; tests set their own
+
+	// where the palette's list was drawn, for the mouse
+	menuY, menuRows, menuTop int
 }
 
 func (c *cmdline) info(format string, args ...any) {
-	c.msg = fmt.Sprintf(format, args...)
-	c.kind = msgInfo
+	c.toast(msgInfo, format, args...)
 }
 
 func (c *cmdline) error(format string, args ...any) {
-	c.msg = fmt.Sprintf(format, args...)
-	c.kind = msgError
+	c.toast(msgError, format, args...)
 }
 
 func (c *cmdline) ask(p *prompt) {
 	p.sel = -1
 	c.prompt = p
-	c.msg = ""
 
 	if p.pick != nil {
 		c.repick()
@@ -391,71 +394,4 @@ func completeDir(text string) []string {
 	return slices.DeleteFunc(completePath(text), func(s string) bool {
 		return !strings.HasSuffix(s, "/")
 	})
-}
-
-// draw shows the message or the prompt on the bottom row, and the
-// completions above it.
-func (c *cmdline) draw(cv canvas, y int) {
-	cv.fillRow(0, y, stNormal)
-
-	p := c.prompt
-	if p == nil {
-		st := stNormal
-
-		if c.kind == msgError {
-			st = stError
-		}
-
-		cv.text(0, y, c.msg, st)
-
-		return
-	}
-
-	used := cv.text(0, y, p.label, stBold)
-	text := p.edit.String()
-	avail := cv.w - used - 1
-
-	// keep the cursor in view: show the tail when the text is too long
-	before := string(p.edit.r[:p.edit.cur])
-	shift := max(0, width(before)-avail)
-	shown := []rune(text)
-
-	for shift > 0 && len(shown) > 0 {
-		shift -= width(string(shown[0]))
-		shown = shown[1:]
-	}
-
-	cv.textMax(used, y, avail, string(shown), stNormal)
-	cv.s.ShowCursor(cv.x+used+min(width(before), avail), cv.y+y)
-
-	if len(p.matches) > 1 || p.pick != nil && len(p.matches) > 0 {
-		c.drawMenu(cv, y)
-	}
-}
-
-func (c *cmdline) drawMenu(cv canvas, y int) {
-	p := c.prompt
-	rows := min(len(p.matches), 10, y)
-	top := 0
-
-	if p.sel >= rows {
-		top = p.sel - rows + 1
-	}
-
-	for i := range rows {
-		m := p.matches[top+i]
-		st := stMenu
-
-		if top+i == p.sel {
-			st = stSelected
-		}
-
-		row := y - rows + i
-		cv.fillRow(0, row, st)
-		cv.text(1, row, m, st)
-
-		if p.aside != nil {
-			cv.right(0, row, cv.w-1, p.aside(m), st)
-		}
-	}
 }

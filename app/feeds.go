@@ -9,26 +9,24 @@ import (
 	"bt/feed"
 )
 
-// The feeds view, over the whole screen like the browser: the feeds at the
-// top, the items of the one selected below, and the same keys for moving as
-// the torrent list.
+// The Feeds tab: the feeds at the top, the rules of the one selected in the
+// middle, and its items below, with the same keys for moving as the torrent
+// list. Keys that make, change or delete act on the pane in focus.
 
 const (
-	focusFeeds = iota
-	focusItems
+	paneFeeds = iota
+	paneRules
+	paneItems
+	numPanes
 )
 
 type feedView struct {
 	focus   int
 	url     string // the feed selected, kept by URL as feeds come and go
-	sel     int
-	top     int
-	isel    int
-	itop    int
-	rows    int
-	irows   int
-	listY   int
-	itemY   int
+	sel     [numPanes]int
+	top     [numPanes]int
+	rows    [numPanes]int // rows each pane showed
+	y       [numPanes]int // the screen row of each pane's first row
 	pending rune
 }
 
@@ -49,8 +47,7 @@ func (a *App) openFeeds() {
 
 	if a.fv == nil {
 		a.fv = &feedView{
-			rows:  1,
-			irows: 1,
+			rows: [numPanes]int{1, 1, 1},
 		}
 	}
 
@@ -65,58 +62,71 @@ func (a *App) feedList() ([]feed.Info, *feed.Info) {
 
 	for i, f := range infos {
 		if f.URL == fv.url {
-			fv.sel = i
+			fv.sel[paneFeeds] = i
 		}
 	}
 
 	if len(infos) == 0 {
-		fv.sel = 0
+		fv.sel = [numPanes]int{}
 		fv.url = ""
 
 		return infos, nil
 	}
 
-	fv.sel = max(0, min(fv.sel, len(infos)-1))
+	fv.sel[paneFeeds] = max(0, min(fv.sel[paneFeeds], len(infos)-1))
 
-	if infos[fv.sel].URL != fv.url {
-		fv.url = infos[fv.sel].URL
-		fv.isel = 0
-		fv.itop = 0
+	cur := &infos[fv.sel[paneFeeds]]
+
+	if cur.URL != fv.url {
+		fv.url = cur.URL
+		fv.sel[paneRules] = 0
+		fv.sel[paneItems] = 0
+		fv.top[paneRules] = 0
+		fv.top[paneItems] = 0
 	}
 
-	cur := &infos[fv.sel]
-	fv.isel = max(0, min(fv.isel, len(cur.Items)-1))
+	fv.sel[paneRules] = max(0, min(fv.sel[paneRules], len(cur.Rules)-1))
+	fv.sel[paneItems] = max(0, min(fv.sel[paneItems], len(cur.Items)-1))
 
 	return infos, cur
+}
+
+// paneLen is how many rows the pane p holds.
+func paneLen(p int, infos []feed.Info, cur *feed.Info) int {
+	switch {
+	case p == paneFeeds:
+		return len(infos)
+	case cur == nil:
+		return 0
+	case p == paneRules:
+		return len(cur.Rules)
+	}
+
+	return len(cur.Items)
 }
 
 func (a *App) feedMove(n int) {
 	fv := a.fv
 	infos, cur := a.feedList()
+	p := fv.focus
+	l := paneLen(p, infos, cur)
 
-	if fv.focus == focusFeeds {
-		if len(infos) > 0 {
-			fv.sel = max(0, min(fv.sel+n, len(infos)-1))
-			fv.url = infos[fv.sel].URL
-			fv.isel = 0
-			fv.itop = 0
-		}
-
+	if l == 0 {
 		return
 	}
 
-	if cur != nil && len(cur.Items) > 0 {
-		fv.isel = max(0, min(fv.isel+n, len(cur.Items)-1))
+	fv.sel[p] = max(0, min(fv.sel[p]+n, l-1))
+
+	if p == paneFeeds {
+		fv.url = infos[fv.sel[p]].URL
+		fv.sel[paneRules] = 0
+		fv.sel[paneItems] = 0
+		fv.top[paneRules] = 0
+		fv.top[paneItems] = 0
 	}
 }
 
-func (a *App) feedPage() int {
-	if a.fv.focus == focusFeeds {
-		return max(1, a.fv.rows)
-	}
-
-	return max(1, a.fv.irows)
-}
+func (a *App) feedPage() int { return max(1, a.fv.rows[a.fv.focus]) }
 
 func (a *App) feedKey(ev *tcell.EventKey) {
 	fv := a.fv
@@ -134,7 +144,7 @@ func (a *App) feedKey(ev *tcell.EventKey) {
 			case "gg":
 				a.feedMove(-1 << 30)
 			case "dd":
-				a.askDropFeed()
+				a.feedDelete()
 			case "yy":
 				a.copyItemLink()
 			}
@@ -147,7 +157,7 @@ func (a *App) feedKey(ev *tcell.EventKey) {
 	case tcell.KeyCtrlC:
 		a.quit = true
 	case tcell.KeyEscape:
-		fv.focus = focusFeeds
+		fv.focus = paneFeeds
 	case tcell.KeyDown:
 		a.feedMove(1)
 	case tcell.KeyUp:
@@ -164,16 +174,23 @@ func (a *App) feedKey(ev *tcell.EventKey) {
 		a.feedMove(-1 << 30)
 	case tcell.KeyEnd:
 		a.feedMove(1 << 30)
-	case tcell.KeyTab, tcell.KeyBacktab:
-		fv.focus = 1 - fv.focus
+	case tcell.KeyTab:
+		fv.focus = (fv.focus + 1) % numPanes
+	case tcell.KeyBacktab:
+		fv.focus = (fv.focus + numPanes - 1) % numPanes
 	case tcell.KeyEnter:
-		if fv.focus == focusFeeds {
-			fv.focus = focusItems
-		} else {
+		switch fv.focus {
+		case paneFeeds:
+			fv.focus = paneRules
+		case paneRules:
+			a.askRule(true)
+		case paneItems:
 			a.addFeedItem()
 		}
 	case tcell.KeyDelete, tcell.KeyBackspace, tcell.KeyBackspace2:
-		a.askDropFeed()
+		a.feedDelete()
+	case tcell.KeyCtrlP:
+		a.askCommand()
 	case tcell.KeyF1:
 		a.help = newHelp()
 	case tcell.KeyRune:
@@ -194,13 +211,17 @@ func (a *App) feedRune(r rune) {
 	case 'g', 'd', 'y':
 		fv.pending = r
 	case ' ':
-		if fv.focus == focusItems {
+		if fv.focus == paneItems {
 			a.addFeedItem()
 		}
 	case 'a':
-		a.askFeedURL("")
+		if fv.focus == paneFeeds {
+			a.askFeedURL("")
+		} else {
+			a.askRule(false)
+		}
 	case 'e':
-		a.askFeedFilter()
+		a.askRule(true)
 	case 'n':
 		a.askFeedName()
 	case 'r':
@@ -217,10 +238,22 @@ func (a *App) feedRune(r rune) {
 		a.cmd.info(msgRefreshAll)
 	case 'c':
 		a.copyItemLink()
+	case ':':
+		a.askCommand()
 	case '?':
 		a.help = newHelp()
 	case 'q':
 		a.quit = true
+	}
+}
+
+// feedDelete stops following the feed, or deletes the rule, in focus.
+func (a *App) feedDelete() {
+	switch a.fv.focus {
+	case paneFeeds:
+		a.askDropFeed()
+	case paneRules:
+		a.askDropRule()
 	}
 }
 
@@ -230,7 +263,7 @@ func (a *App) selectedItem() (*feed.Info, *feed.Item) {
 		return cur, nil
 	}
 
-	return cur, &cur.Items[a.fv.isel]
+	return cur, &cur.Items[a.fv.sel[paneItems]]
 }
 
 func (a *App) addFeedItem() {
@@ -255,7 +288,7 @@ func (a *App) copyItemLink() {
 	a.cmd.info(msgCopiedLink)
 }
 
-// askFeedURL follows a feed: its URL, then the filter that adds new items.
+// askFeedURL follows a feed, then puts the focus on its rules.
 func (a *App) askFeedURL(initial string) {
 	p := &prompt{
 		label: promptFeedURL,
@@ -264,26 +297,8 @@ func (a *App) askFeedURL(initial string) {
 				return
 			}
 
-			err := feed.CheckURL(u)
-			if err != nil {
-				a.cmd.error("%v", err)
-				return
-			}
-
-			a.askNewFeedFilter(u)
-		},
-	}
-	p.edit.set(initial)
-	a.cmd.ask(p)
-}
-
-func (a *App) askNewFeedFilter(u string) {
-	a.cmd.ask(&prompt{
-		label: promptFeedRule,
-		onSubmit: func(filter string) {
 			err := a.feeds.AddFeed(feed.Feed{
-				URL:    u,
-				Filter: filter,
+				URL: u,
 			})
 			if err != nil {
 				a.cmd.error("%v", err)
@@ -291,13 +306,17 @@ func (a *App) askNewFeedFilter(u string) {
 			}
 
 			a.fv.url = u
-			a.fv.focus = focusFeeds
+			a.fv.focus = paneRules
 			a.cmd.info(msgFeedAdded, u)
 		},
-	})
+	}
+	p.edit.set(initial)
+	a.cmd.ask(p)
 }
 
-func (a *App) askFeedFilter() {
+// askRule asks for a rule's include pattern, exclude pattern and folder, in
+// turn, then saves it: a new rule, or with edit the one selected.
+func (a *App) askRule(edit bool) {
 	_, cur := a.feedList()
 	if cur == nil {
 		a.cmd.error(errNoFeed)
@@ -305,25 +324,112 @@ func (a *App) askFeedFilter() {
 	}
 
 	u := cur.URL
-	label := cur.Label()
+	i := -1
+
+	var r feed.Rule
+
+	if edit {
+		if len(cur.Rules) == 0 {
+			a.cmd.error(errNoRule)
+			return
+		}
+
+		i = a.fv.sel[paneRules]
+		r = cur.Rules[i]
+	}
+
+	save := func(r feed.Rule) {
+		var err error
+
+		if i < 0 {
+			err = a.feeds.AddRule(u, r)
+		} else {
+			err = a.feeds.SetRule(u, i, r)
+		}
+
+		if err != nil {
+			a.cmd.error("%v", err)
+			return
+		}
+
+		a.fv.focus = paneRules
+
+		if i < 0 {
+			a.fv.sel[paneRules] = len(cur.Rules)
+		}
+
+		a.cmd.info(msgRuleSaved)
+	}
+
+	askDir := func() {
+		p := &prompt{
+			label:    promptRuleDir,
+			complete: completeDir,
+			onSubmit: func(dir string) {
+				r.Dir = dir
+				save(r)
+			},
+		}
+		p.edit.set(r.Dir)
+		a.cmd.ask(p)
+	}
+
+	askExclude := func() {
+		p := &prompt{
+			label: promptRuleExclude,
+			onSubmit: func(exc string) {
+				r.Exclude = exc
+
+				err := feed.CheckRule(r)
+				if err != nil {
+					a.cmd.error("%v", err)
+					return
+				}
+
+				askDir()
+			},
+		}
+		p.edit.set(r.Exclude)
+		a.cmd.ask(p)
+	}
+
 	p := &prompt{
-		label: promptFeedRule,
-		onSubmit: func(filter string) {
-			err := a.feeds.SetFilter(u, filter)
+		label: promptRuleInclude,
+		onSubmit: func(inc string) {
+			if inc == "" {
+				return
+			}
+
+			r.Include = inc
+
+			err := feed.CheckRule(feed.Rule{
+				Include: inc,
+			})
 			if err != nil {
 				a.cmd.error("%v", err)
 				return
 			}
 
-			if filter == "" {
-				a.cmd.info(msgFeedNoRule, label)
-			} else {
-				a.cmd.info(msgFeedRule, label, filter)
-			}
+			askExclude()
 		},
 	}
-	p.edit.set(cur.Filter)
+	p.edit.set(r.Include)
 	a.cmd.ask(p)
+}
+
+func (a *App) askDropRule() {
+	_, cur := a.feedList()
+	if cur == nil || len(cur.Rules) == 0 {
+		a.cmd.error(errNoRule)
+		return
+	}
+
+	u := cur.URL
+	i := a.fv.sel[paneRules]
+
+	a.cmd.confirm(sprintf(promptRuleDrop, cur.Rules[i].Include), func() {
+		a.do(a.feeds.RemoveRule(u, i), msgRuleRemoved)
+	})
 }
 
 func (a *App) askFeedName() {
@@ -383,8 +489,18 @@ func (a *App) askDropFeed() {
 
 func (a *App) feedMouse(btn tcell.ButtonMask, pressed bool, y int) {
 	fv := a.fv
-	inFeeds := y >= fv.listY-1 && y < fv.listY+fv.rows
-	inItems := y >= fv.itemY-1 && y < fv.itemY+fv.irows
+	pane := -1
+
+	// a pane's title row counts as the pane
+	for p := range numPanes {
+		if y >= fv.y[p]-2 && y < fv.y[p]+fv.rows[p] {
+			pane = p
+		}
+	}
+
+	if pane < 0 {
+		return
+	}
 
 	switch {
 	case btn&(tcell.WheelUp|tcell.WheelDown) != 0:
@@ -394,28 +510,28 @@ func (a *App) feedMouse(btn tcell.ButtonMask, pressed bool, y int) {
 			d = -3
 		}
 
-		switch {
-		case inFeeds:
-			fv.focus = focusFeeds
-		case inItems:
-			fv.focus = focusItems
-		}
-
+		fv.focus = pane
 		a.feedMove(d)
-	case !pressed:
-		return
-	case inFeeds && y >= fv.listY:
-		fv.focus = focusFeeds
-		a.feedMove(fv.top + y - fv.listY - fv.sel)
-	case inItems && y >= fv.itemY:
-		r := fv.itop + y - fv.itemY
-		if fv.focus == focusItems && r == fv.isel {
-			a.addFeedItem()
+	case !pressed || y < fv.y[pane]:
+		if pressed {
+			fv.focus = pane
+		}
+	default:
+		r := fv.top[pane] + y - fv.y[pane]
+
+		if fv.focus == pane && r == fv.sel[pane] {
+			switch pane {
+			case paneRules:
+				a.askRule(true)
+			case paneItems:
+				a.addFeedItem()
+			}
+
 			return
 		}
 
-		fv.focus = focusItems
-		a.feedMove(r - fv.isel)
+		fv.focus = pane
+		a.feedMove(r - fv.sel[pane])
 	}
 }
 
@@ -430,13 +546,36 @@ var feedCols = []column{
 		drop:  2,
 	},
 	{
-		title: colFilter,
-		w:     24,
+		title: colRules,
+		w:     5,
+		right: true,
 		drop:  1,
 	},
 	{
 		title: colUpdated,
 		w:     24,
+		drop:  3,
+	},
+}
+
+var ruleCols = []column{
+	{
+		title: colInclude,
+	},
+	{
+		title: colExclude,
+		w:     20,
+		drop:  2,
+	},
+	{
+		title: colSaveIn,
+		w:     24,
+		drop:  1,
+	},
+	{
+		title: colMatches,
+		w:     7,
+		right: true,
 		drop:  3,
 	},
 }
@@ -464,123 +603,154 @@ var itemCols = []column{
 }
 
 func (a *App) drawFeeds(cv canvas) {
-	fv := a.fv
 	infos, cur := a.feedList()
 
-	feedsH := min(max(5, len(infos)+3), cv.h/3)
+	nRules := 0
 
-	if cv.h < 12 {
-		feedsH = cv.h / 2
+	if cur != nil {
+		nRules = len(cur.Rules)
+	}
+
+	feedsH := min(max(5, len(infos)+3), cv.h/4)
+	rulesH := min(max(4, nRules+3), cv.h/4)
+
+	if cv.h < 20 {
+		feedsH = cv.h / 3
+		rulesH = cv.h / 3
 	}
 
 	a.drawFeedList(cv.sub(0, 0, cv.w, feedsH), infos)
+	a.drawRules(cv.sub(0, feedsH, cv.w, rulesH), cur)
+	a.drawItems(cv.sub(0, feedsH+rulesH, cv.w, cv.h-feedsH-rulesH), cur)
+}
 
-	title := strItems
-	right := ""
+// pane draws a pane's box and table: an empty message, or the header and
+// the rows, drawn by row. It keeps where the rows went, for the mouse.
+func (a *App) pane(cv canvas, p int, title, right string, n int, empty string, cols []column,
+	row func(cv canvas, y, i int, cols []column, base tcell.Style),
+) {
+	fv := a.fv
+	focused := fv.focus == p
+	fv.rows[p] = 0
 
-	if cur != nil {
-		title = cur.Label()
-		right = strNoFilter
-
-		if cur.Filter != "" {
-			right = sprintf(strFilterLabel, cur.Filter)
-		}
-	}
-
-	in := cv.sub(0, feedsH, cv.w, cv.h-feedsH).box(title, right, fv.focus == focusItems)
-	if in.h < 2 {
-		fv.irows = 1
+	in := cv.box(title, right, focused)
+	if in.h < 1 {
 		return
 	}
 
 	in = in.sub(1, 0, in.w-2, in.h)
 
-	if cur == nil || len(cur.Items) == 0 {
-		msg := strNoItems
-
-		switch {
-		case cur != nil && cur.Fetching:
-			msg = strFetching
-		case cur != nil && cur.Err != "":
-			msg = cur.Err
-		}
-
-		in.textMax(max(0, (in.w-width(msg))/2), in.h/2, in.w, msg, stBold)
-		fv.irows = 1
-
+	if n == 0 {
+		in.textMax(max(0, (in.w-width(empty))/2), (in.h-1)/2, in.w, empty, stBold)
 		return
 	}
 
-	cols := fit(itemCols, in.w, 20)
+	if in.h < 2 {
+		return
+	}
+
+	cols = fit(cols, in.w, 20)
 	drawHeader(in, cols)
 
 	rows := in.sub(0, 1, in.w, in.h-1)
-	fv.itemY = rows.y
-	fv.irows = max(1, rows.h)
-	fv.itop = scroll(fv.itop, fv.isel, rows.h, len(cur.Items))
+	fv.y[p] = rows.y
+	fv.rows[p] = rows.h
+	fv.top[p] = scroll(fv.top[p], fv.sel[p], rows.h, n)
 
 	for y := range rows.h {
-		r := fv.itop + y
-		if r >= len(cur.Items) {
+		i := fv.top[p] + y
+		if i >= n {
 			break
 		}
 
-		a.drawItem(rows, y, cols, cur.Items[r], r == fv.isel)
+		row(rows, y, i, cols, a.rowStyle(rows, y, i == fv.sel[p], focused))
 	}
 }
 
 func (a *App) drawFeedList(cv canvas, infos []feed.Info) {
-	fv := a.fv
+	a.pane(cv, paneFeeds, strFeeds, fmt.Sprint(len(infos)), len(infos), strNoFeeds, feedCols,
+		func(cv canvas, y, i int, cols []column, base tcell.Style) {
+			f := infos[i]
+			x := 0
 
-	in := cv.box(strFeeds, fmt.Sprint(len(infos)), fv.focus == focusFeeds)
-	if in.h < 2 {
-		fv.rows = 1
-		return
-	}
+			for _, c := range cols {
+				switch c.title {
+				case colName:
+					cv.textMax(x, y, c.w, f.Label(), base)
+				case colItems:
+					cv.right(x, y, c.w, fmt.Sprint(len(f.Items)), base)
+				case colRules:
+					cv.right(x, y, c.w, fmt.Sprint(len(f.Rules)), base)
+				case colUpdated:
+					s, st := feedStatus(f, base)
+					cv.textMax(x, y, c.w, s, st)
+				}
 
-	in = in.sub(1, 0, in.w-2, in.h)
-
-	if len(infos) == 0 {
-		in.text(max(0, (in.w-width(strNoFeeds))/2), in.h/2, strNoFeeds, stBold)
-		fv.rows = 1
-
-		return
-	}
-
-	cols := fit(feedCols, in.w, 20)
-	drawHeader(in, cols)
-
-	rows := in.sub(0, 1, in.w, in.h-1)
-	fv.listY = rows.y
-	fv.rows = max(1, rows.h)
-	fv.top = scroll(fv.top, fv.sel, rows.h, len(infos))
-
-	for y := range rows.h {
-		r := fv.top + y
-		if r >= len(infos) {
-			break
-		}
-
-		f := infos[r]
-		base := a.rowStyle(rows, y, r == fv.sel, fv.focus == focusFeeds)
-		x := 0
-
-		for _, c := range cols {
-			switch c.title {
-			case colName:
-				rows.textMax(x, y, c.w, f.Label(), base)
-			case colItems:
-				rows.right(x, y, c.w, fmt.Sprint(len(f.Items)), base)
-			case colFilter:
-				rows.textMax(x, y, c.w, f.Filter, base)
-			case colUpdated:
-				s, st := feedStatus(f, base)
-				rows.textMax(x, y, c.w, s, st)
+				x += c.w + 1
 			}
+		})
+}
 
-			x += c.w + 1
+func (a *App) drawRules(cv canvas, cur *feed.Info) {
+	if cur == nil {
+		a.pane(cv, paneRules, strRules, "", 0, strNoneChosenFeed, ruleCols, nil)
+		return
+	}
+
+	// how many items in the feed each rule is the first to match
+	matches := make([]int, len(cur.Rules))
+
+	for _, it := range cur.Items {
+		if it.Rule >= 0 && it.Rule < len(matches) {
+			matches[it.Rule]++
 		}
 	}
+
+	a.pane(cv, paneRules, strRules, strRulesHint, len(cur.Rules), strNoRules, ruleCols,
+		func(cv canvas, y, i int, cols []column, base tcell.Style) {
+			r := cur.Rules[i]
+			x := 0
+
+			for _, c := range cols {
+				switch c.title {
+				case colInclude:
+					cv.textMax(x, y, c.w, r.Include, base)
+				case colExclude:
+					cv.textMax(x, y, c.w, r.Exclude, base)
+				case colSaveIn:
+					if r.Dir == "" {
+						cv.textMax(x, y, c.w, strDefaultDir, pick(base != stNormal, base, stDim))
+					} else {
+						cv.textMax(x, y, c.w, truncateLeft(displayPath(expandHome(r.Dir)), c.w), base)
+					}
+				case colMatches:
+					cv.right(x, y, c.w, fmt.Sprint(matches[i]), base)
+				}
+
+				x += c.w + 1
+			}
+		})
+}
+
+func (a *App) drawItems(cv canvas, cur *feed.Info) {
+	if cur == nil {
+		a.pane(cv, paneItems, strItems, "", 0, strNoItems, itemCols, nil)
+		return
+	}
+
+	empty := strNoItems
+
+	switch {
+	case cur.Fetching:
+		empty = strFetching
+	case cur.Err != "":
+		empty = cur.Err
+	}
+
+	a.pane(cv, paneItems, cur.Label(), fmt.Sprint(len(cur.Items)), len(cur.Items), empty, itemCols,
+		func(cv canvas, y, i int, cols []column, base tcell.Style) {
+			a.drawItem(cv, y, cols, cur.Items[i], base)
+		})
 }
 
 func feedStatus(f feed.Info, base tcell.Style) (string, tcell.Style) {
@@ -621,8 +791,8 @@ func (a *App) rowStyle(cv canvas, y int, sel, focused bool) tcell.Style {
 	return base
 }
 
-func (a *App) drawItem(cv canvas, y int, cols []column, it feed.Item, sel bool) {
-	base := a.rowStyle(cv, y, sel, a.fv.focus == focusItems)
+func (a *App) drawItem(cv canvas, y int, cols []column, it feed.Item, base tcell.Style) {
+	sel := base != stNormal
 	title := base
 
 	if it.Matches && !sel {
@@ -662,4 +832,19 @@ func pick(sel bool, base, other tcell.Style) tcell.Style {
 	}
 
 	return other
+}
+
+// truncateLeft keeps the end of s, which for a path is the part that says
+// most, putting … where the start was cut.
+func truncateLeft(s string, w int) string {
+	if width(s) <= w || w < 1 {
+		return s
+	}
+
+	r := []rune(s)
+	for len(r) > 0 && width(string(r))+1 > w {
+		r = r[1:]
+	}
+
+	return "…" + string(r)
 }

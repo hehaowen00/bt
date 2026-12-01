@@ -21,7 +21,8 @@ type Item struct {
 
 	// filled in by Manager.Feeds
 	Added   bool // added to bt from this feed
-	Matches bool // the title matches the feed's filter
+	Matches bool // a rule of the feed matches the title
+	Rule    int  // the first rule that does, -1 for none
 }
 
 // Fields are matched by local name, so torrent:magnetURI, nyaa:infoHash and

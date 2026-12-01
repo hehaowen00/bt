@@ -383,6 +383,10 @@ func (a *App) mouse(ev *tcell.EventMouse) {
 	a.buttons = btn
 	x, y := ev.Position()
 
+	if a.cmd.mouse(btn, pressed, y) {
+		return
+	}
+
 	if a.browse != nil {
 		a.browseMouse(btn, pressed, y)
 		return

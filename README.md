@@ -22,8 +22,8 @@ one binary with no daemon behind it.
 - Torrents, their progress and file choices carry over between runs.
 - Only verified pieces are written, each once; progress is saved at most
   every 30 seconds.
-- RSS and Atom feeds of torrents: browse their items and add them, or let
-  a filter add new matching items as they appear.
+- RSS and Atom feeds of torrents: browse their items and add them, or give
+  a feed rules that add what they match, now and as new items appear.
 - Seven colour themes, mouse support, and a command palette.
 
 ## Installation
@@ -66,8 +66,9 @@ before or after, Alt-1 and Alt-2 go straight to one, and a click on a tab
 opens it.
 
 The Torrents tab has the torrent list at the top and a detail pane below
-it, with four tabs: General, Files, Peers and Trackers. Errors and questions appear
-on the bottom line.
+it, with four tabs: General, Files, Peers and Trackers. Questions open in a box
+over the screen, and messages and errors appear in the bottom right corner
+for a few seconds.
 
 | key                    | action                                     |
 | ---------------------- | ------------------------------------------ |
@@ -98,31 +99,41 @@ on the bottom line.
 | `?` F1                 | every key                                  |
 | `q` Ctrl-Q Ctrl-C      | quit; torrents resume next time; Ctrl-Q works from any screen |
 
-Press `f` for the Feeds tab. The top pane lists the feeds you follow, the bottom
-the items of the one selected: their title, size, when they were posted,
-and whether they match the feed's filter or were added already. Feeds are
-fetched when bt starts and every 30 minutes after.
+Press `f` for the Feeds tab. It has three panes: the feeds you follow, the
+rules of the one selected, and its items, with their title, size, when they
+were posted, and whether a rule matches them or they were added already.
+Feeds are fetched when bt starts and every 30 minutes after.
 
 | key (in feeds)         | action                                     |
 | ---------------------- | ------------------------------------------ |
-| Tab Enter Esc          | move between the feeds and the items       |
-| Enter Space            | on an item: add it                         |
-| `a`, or paste a URL    | follow a feed, then give its filter        |
-| `e`                    | change the filter                          |
+| Tab Shift-Tab Esc      | move between the feeds, rules and items    |
+| `a`, or paste a URL    | in the feeds: follow a feed                |
+| `a`                    | in the rules or items: add a rule          |
+| `e` Enter              | in the rules: change the rule              |
+| Enter Space            | in the items: add the item                 |
+| `dd` Delete            | stop following the feed, or delete the rule |
 | `n`                    | rename the feed                            |
 | `r` `R`                | fetch this feed, or every feed, now        |
-| `dd` Delete            | stop following the feed                    |
 | `yy` `c`               | copy the item's link                       |
 
-A filter is a regular expression matched against item titles, ignoring
-case: `show name.*1080p` adds each new 1080p episode, `.` adds everything
-new, and an empty filter adds nothing by itself. Only items that appear
-after a feed is followed are added this way, never the ones already in it,
-and an item is added once even if it leaves the feed and comes back.
-Feeds, filters and what was seen are kept in `feeds.json` in the state
-folder. An item's `.torrent` file is preferred to its magnet link, since it
-needs no wait for metadata; trackers' `torrent:magnetURI` and
-`nyaa:infoHash` tags are understood too.
+A rule has an include pattern, an optional exclude pattern and an optional
+folder to save in. Both patterns are regular expressions matched against
+item titles, ignoring case: include `show name.*1080p` with exclude `hevc`
+adds each 1080p episode that is not HEVC, and `.` includes everything. An
+item is added when any rule includes it and that rule does not exclude it;
+the first such rule says where it is saved.
+
+A rule acts at once: when it is made or changed, the items in the feed now
+that it matches are added, and after that every new item it matches is
+added as it appears. An item is added only once, even if it leaves the feed
+and comes back, and deleting a rule leaves what it added. A feed with no
+rules adds nothing by itself.
+
+Feeds, rules and what was seen are kept in `feeds.json` in the state
+folder; a `filter` from an older bt becomes the feed's first rule. An
+item's `.torrent` file is preferred to its magnet link, since it needs no
+wait for metadata; trackers' `torrent:magnetURI` and `nyaa:infoHash` tags
+are understood too.
 
 The palette also copies the info hash or the path and picks a theme by
 name. Copying goes through the terminal (OSC 52), so it works over SSH.

@@ -10,24 +10,29 @@ const appName = "bt"
 
 // Panes and tabs.
 const (
-	strTorrents   = "Torrents"
-	strGeneral    = "General"
-	strFiles      = "Files"
-	strPeers      = "Peers"
-	strTrackers   = "Trackers"
-	strHelp       = "Help"
-	strBrowse     = "Open Torrent"
-	strNoTorrents = "No Torrents"
-	strNoMatches  = "No Matches"
-	strNoFiles    = "Metadata Not Yet Received"
-	strNoPeers    = "No Peers Connected"
-	strNoTrackers = "No Trackers"
-	strNoneChosen = "No Torrent Selected"
-	strFeeds      = "Feeds"
-	strItems      = "Items"
-	strNoFeeds    = "No Feeds · a to Add One"
-	strNoItems    = "No Items"
-	strFetching   = "Fetching…"
+	strTorrents       = "Torrents"
+	strGeneral        = "General"
+	strFiles          = "Files"
+	strPeers          = "Peers"
+	strTrackers       = "Trackers"
+	strHelp           = "Help"
+	strBrowse         = "Open Torrent"
+	strNoTorrents     = "No Torrents"
+	strNoMatches      = "No Matches"
+	strNoFiles        = "Metadata Not Yet Received"
+	strNoPeers        = "No Peers Connected"
+	strNoTrackers     = "No Trackers"
+	strNoneChosen     = "No Torrent Selected"
+	strFeeds          = "Feeds"
+	strItems          = "Items"
+	strNoFeeds        = "No Feeds · a to Add One"
+	strNoItems        = "No Items"
+	strFetching       = "Fetching…"
+	strRules          = "Rules"
+	strNoRules        = "No Rules · a to Add One"
+	strRulesHint      = "matches are added now and as they appear"
+	strNoneChosenFeed = "No Feed Selected"
+	strDefaultDir     = "Default"
 )
 
 // List columns.
@@ -53,7 +58,11 @@ const (
 	colModified = "Modified"
 	colMode     = "Mode"
 	colItems    = "Items"
-	colFilter   = "Filter"
+	colRules    = "Rules"
+	colInclude  = "Include"
+	colExclude  = "Exclude"
+	colSaveIn   = "Save In"
+	colMatches  = "Matches"
 	colUpdated  = "Updated"
 	colTitle    = "Title"
 	colPosted   = "Posted"
@@ -92,61 +101,66 @@ const (
 	strPortInfo    = "Port %d"
 	strNoPort      = "No incoming port"
 	strFilterLabel = "Filter: %s"
-	strNoFilter    = "No filter: nothing added by itself"
+	strConfirm     = "Confirm"
+	strConfirmKeys = "y yes · any other key no"
 	strAdded       = "Added"
 	strMatches     = "Matches"
 )
 
 // Prompts and messages.
 const (
-	promptCommand   = "Command: "
-	promptAdd       = "Add (file or magnet): "
-	promptSearch    = "Filter: "
-	promptRemove    = "Remove %s? (y/n)"
-	promptDelete    = "Remove %s and delete its files? (y/n)"
-	promptSaveIn    = "Save in: "
-	promptMakeFrom  = "New torrent from: "
-	promptTrackers  = "Trackers: "
-	promptPrivate   = "Private? (y/n)"
-	promptSaveAs    = "Save as: "
-	promptReplace   = "Replace %s? (y/n)"
-	msgAdded        = "Added %s"
-	msgRemoved      = "Removed %s"
-	msgDeleted      = "Removed %s and deleted its files"
-	msgPaused       = "Paused %s"
-	msgResumed      = "Resumed %s"
-	msgRechecking   = "Checking %s"
-	msgCopied       = "Copied the magnet link"
-	msgCopiedHash   = "Copied the info hash"
-	msgCopiedPath   = "Copied the path"
-	msgFinished     = "%s: %s"
-	msgWanted       = "%d files will download"
-	msgSkipped      = "%d files skipped"
-	msgTheme        = "Theme %s"
-	msgHashing      = "Hashing %s: %d%%"
-	msgMade         = "Made %s and seeding it"
-	errMaking       = "A torrent is already being made"
-	errTracker      = "%s is not a tracker URL"
-	errNoTorrent    = "No torrent selected"
-	errNotFilesTab  = "Files can be chosen in the Files tab"
-	msgHiddenShown  = "Hidden files shown"
-	msgHiddenHidden = "Hidden files hidden"
-	promptFeedURL   = "Feed URL: "
-	promptFeedName  = "Name (empty for the feed's own title): "
-	promptFeedRule  = "Add new items matching (regex, empty for none): "
-	promptFeedDrop  = "Stop following %s? (y/n)"
-	msgFeedAdded    = "Following %s"
-	msgFeedRemoved  = "Stopped following %s"
-	msgFeedRule     = "%s: new items matching %s will be added"
-	msgFeedNoRule   = "%s: nothing will be added by itself"
-	msgFeedRenamed  = "Renamed to %s"
-	msgRefreshing   = "Fetching %s"
-	msgRefreshAll   = "Fetching every feed"
-	msgAddingItem   = "Adding %s"
-	msgCopiedLink   = "Copied the link"
-	errNoFeed       = "No feed selected"
-	errNoItem       = "No item selected"
-	errNoFeeds      = "Feeds are not available"
+	promptCommand     = "Command: "
+	promptAdd         = "Add (file or magnet): "
+	promptSearch      = "Filter: "
+	promptRemove      = "Remove %s?"
+	promptDelete      = "Remove %s and delete its files?"
+	promptSaveIn      = "Save in: "
+	promptMakeFrom    = "New torrent from: "
+	promptTrackers    = "Trackers: "
+	promptPrivate     = "Private?"
+	promptSaveAs      = "Save as: "
+	promptReplace     = "Replace %s?"
+	msgAdded          = "Added %s"
+	msgRemoved        = "Removed %s"
+	msgDeleted        = "Removed %s and deleted its files"
+	msgPaused         = "Paused %s"
+	msgResumed        = "Resumed %s"
+	msgRechecking     = "Checking %s"
+	msgCopied         = "Copied the magnet link"
+	msgCopiedHash     = "Copied the info hash"
+	msgCopiedPath     = "Copied the path"
+	msgFinished       = "%s: %s"
+	msgWanted         = "%d files will download"
+	msgSkipped        = "%d files skipped"
+	msgTheme          = "Theme %s"
+	msgHashing        = "Hashing %s: %d%%"
+	msgMade           = "Made %s and seeding it"
+	errMaking         = "A torrent is already being made"
+	errTracker        = "%s is not a tracker URL"
+	errNoTorrent      = "No torrent selected"
+	errNotFilesTab    = "Files can be chosen in the Files tab"
+	msgHiddenShown    = "Hidden files shown"
+	msgHiddenHidden   = "Hidden files hidden"
+	promptFeedURL     = "Feed URL: "
+	promptFeedName    = "Name (empty for the feed's own title): "
+	promptRuleInclude = "Include titles matching (regex): "
+	promptRuleExclude = "Exclude titles matching (regex, empty for none): "
+	promptRuleDir     = "Save in (empty for the default folder): "
+	promptRuleDrop    = "Delete the rule %s?"
+	promptFeedDrop    = "Stop following %s?"
+	msgFeedAdded      = "Following %s"
+	msgFeedRemoved    = "Stopped following %s"
+	msgRuleSaved      = "Rule saved"
+	msgRuleRemoved    = "Rule deleted; what it added stays"
+	msgFeedRenamed    = "Renamed to %s"
+	msgRefreshing     = "Fetching %s"
+	msgRefreshAll     = "Fetching every feed"
+	msgAddingItem     = "Adding %s"
+	msgCopiedLink     = "Copied the link"
+	errNoFeed         = "No feed selected"
+	errNoItem         = "No item selected"
+	errNoRule         = "No rule selected"
+	errNoFeeds        = "Feeds are not available"
 )
 
 // Command palette entries.
@@ -171,6 +185,14 @@ const (
 	cmdTorrents   = "Torrents"
 	cmdAddFeed    = "Follow a Feed"
 	cmdRefresh    = "Fetch Every Feed"
+	cmdAddRule    = "Add Rule"
+	cmdEditRule   = "Change Rule"
+	cmdDropRule   = "Delete Rule"
+	cmdAddItem    = "Add Feed Item"
+	cmdCopyItem   = "Copy Item Link"
+	cmdRenameFeed = "Rename Feed"
+	cmdFetchFeed  = "Fetch This Feed"
+	cmdDropFeed   = "Stop Following Feed"
 )
 
 // Help screen sections.
@@ -327,20 +349,28 @@ var helpSections = []helpSection{
 		helpFeeds,
 		[]helpKey{
 			{
-				"Tab  Enter  Esc",
-				"Move between the feeds and the items",
-			},
-			{
-				"Enter  Space",
-				"On an item: add it",
+				"Tab  Shift-Tab  Esc",
+				"Move between the feeds, the rules and the items",
 			},
 			{
 				"a  Paste",
-				"Follow a feed, and set what it adds by itself",
+				"In the feeds: follow a feed",
 			},
 			{
-				"e",
-				"Change the filter: new items matching it are added",
+				"a",
+				"In the rules or items: add a rule",
+			},
+			{
+				"e  Enter",
+				"In the rules: change the rule",
+			},
+			{
+				"Enter  Space",
+				"In the items: add the item",
+			},
+			{
+				"dd  Delete",
+				"Stop following the feed, or delete the rule",
 			},
 			{
 				"n",
@@ -349,10 +379,6 @@ var helpSections = []helpSection{
 			{
 				"r  R",
 				"Fetch this feed, or every feed, now",
-			},
-			{
-				"dd  Delete",
-				"Stop following the feed",
 			},
 			{
 				"yy  c",

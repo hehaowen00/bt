@@ -31,17 +31,15 @@ func (a *App) draw() {
 		case a.help != nil:
 			a.help.draw(cv.sub(0, 1, w, h-2))
 		default:
-			a.drawFeeds(cv.sub(0, 1, w, h-3))
+			a.drawFeeds(cv.sub(0, 1, w, h-2))
 		}
 
-		a.drawStatus(cv, h-2)
-		a.cmd.draw(cv, h-1)
-		a.s.Show()
+		a.drawOver(cv)
 
 		return
 	}
 
-	body := h - 3
+	body := h - 2
 	detailH := 0
 
 	if body >= 16 {
@@ -56,8 +54,15 @@ func (a *App) draw() {
 		a.detailRows = 0
 	}
 
-	a.drawStatus(cv, h-2)
-	a.cmd.draw(cv, h-1)
+	a.drawOver(cv)
+}
+
+// drawOver draws what every screen has on top: the status bar on the
+// bottom row, the toasts above it, and the palette when it is open.
+func (a *App) drawOver(cv canvas) {
+	a.drawStatus(cv, cv.h-1)
+	a.cmd.drawToasts(cv, cv.h-2)
+	a.cmd.drawPalette(cv)
 	a.s.Show()
 }
 

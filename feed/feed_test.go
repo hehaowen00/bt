@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -18,13 +19,20 @@ type fakeAdder struct {
 	mu    sync.Mutex
 	links []string
 	data  []string
+	dirs  map[string]string // link to the folder it was saved in
 }
 
-func (f *fakeAdder) Add(src, _ string) (string, error) {
+func (f *fakeAdder) Add(src, dir string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
 	f.links = append(f.links, src)
+
+	if f.dirs == nil {
+		f.dirs = map[string]string{}
+	}
+
+	f.dirs[src] = dir
 
 	return "magnet " + src, nil
 }
@@ -192,7 +200,58 @@ func fetched(m *Manager, u string, n int) func() bool {
 	}
 }
 
-func TestFilterAddsOnlyNewMatches(t *testing.T) {
+func magnetFor(i int) string {
+	return fmt.Sprintf("magnet:?xt=urn:btih:%040d", i)
+}
+
+func (f *fakeAdder) dir(link string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return f.dirs[link]
+}
+
+// waitAdded waits until ad has added exactly the magnets for the indices.
+func waitAdded(t *testing.T, ad *fakeAdder, want ...int) {
+	t.Helper()
+
+	wantLinks := make([]string, len(want))
+
+	for i, n := range want {
+		wantLinks[i] = magnetFor(n)
+	}
+
+	slices.Sort(wantLinks)
+
+	var links []string
+
+	deadline := time.Now().Add(3 * time.Second)
+
+	for {
+		links, _ = ad.got()
+		slices.Sort(links)
+
+		if slices.Equal(links, wantLinks) {
+			break
+		}
+
+		if time.Now().After(deadline) {
+			t.Fatalf("added %q, want %q", links, wantLinks)
+		}
+
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// and nothing more turns up
+	time.Sleep(50 * time.Millisecond)
+
+	links, _ = ad.got()
+	if len(links) != len(wantLinks) {
+		t.Fatalf("then added %q", links)
+	}
+}
+
+func TestRules(t *testing.T) {
 	srv := newFeedServer(t, "Show S01E01 1080p", "Show S01E01 720p", "Other thing")
 	ad := &fakeAdder{}
 	n := &notes{}
@@ -201,8 +260,7 @@ func TestFilterAddsOnlyNewMatches(t *testing.T) {
 	u := srv.URL + "/feed"
 
 	err := m.AddFeed(Feed{
-		URL:    u,
-		Filter: `show .* 1080p`,
+		URL: u,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -210,59 +268,133 @@ func TestFilterAddsOnlyNewMatches(t *testing.T) {
 
 	waitFor(t, "first fetch", fetched(m, u, 6))
 
-	// the first fetch only lists: what is there already is not new
-	links, _ := ad.got()
-	if len(links) != 0 {
-		t.Fatalf("first fetch added %q", links)
-	}
-
 	f := m.Feeds()[0]
 	if f.Title != "Test Feed" || f.Label() != "Test Feed" {
 		t.Errorf("title %q, label %q", f.Title, f.Label())
 	}
 
-	if !f.Items[0].Matches || f.Items[1].Matches || f.Items[2].Matches {
-		t.Errorf("matches: %+v", f.Items[:3])
+	// a new rule adds what it matches in the feed now, into its folder
+	err = m.AddRule(u, Rule{
+		Include: `show .*`,
+		Exclude: `720p`,
+		Dir:     "/tv/show",
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	// two new episodes, one matching; the old matching one is not added again
+	waitAdded(t, ad, 0)
+
+	saved := ad.dir(magnetFor(0))
+	if saved != "/tv/show" {
+		t.Errorf("saved in %q", saved)
+	}
+
+	items := m.Feeds()[0].Items
+	if !items[0].Matches || items[0].Rule != 0 || items[1].Matches || items[1].Rule != -1 {
+		t.Errorf("matches: %+v", items[:2])
+	}
+
+	// later items the rule matches are added as they appear
 	srv.set("Show S01E01 1080p", "Show S01E01 720p", "Other thing", "Show S01E02 720p", "SHOW S01E02 1080P")
 	m.Refresh(u)
 	waitFor(t, "second fetch", fetched(m, u, 8))
-	waitFor(t, "the auto add", func() bool {
-		links, _ := ad.got()
-		return len(links) > 0
-	})
+	waitAdded(t, ad, 0, 4)
 
-	links, _ = ad.got()
-	if !slices.Equal(links, []string{fmt.Sprintf("magnet:?xt=urn:btih:%040d", 4)}) {
-		t.Fatalf("added %q", links)
+	// a changed rule adds its matches now: the 720p ones; E01 1080p is not
+	// added twice
+	err = m.SetRule(u, 0, Rule{
+		Include: `show .*`,
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	waitFor(t, "added mark", func() bool {
-		return m.Feeds()[0].Items[4].Added
-	})
+	waitAdded(t, ad, 0, 1, 3, 4)
 
-	// a restart remembers what was seen: nothing more is added
+	saved = ad.dir(magnetFor(1))
+	if saved != "" {
+		t.Errorf("rule without a folder saved in %q", saved)
+	}
+
+	// a second rule; the first that matches an item wins
+	err = m.AddRule(u, Rule{
+		Include: "other",
+		Dir:     "/other",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	waitAdded(t, ad, 0, 1, 2, 3, 4)
+
+	saved = ad.dir(magnetFor(2))
+	if saved != "/other" {
+		t.Errorf("second rule saved in %q", saved)
+	}
+
+	// a restart keeps the rules and what was added, and adds nothing more
 	m.Close()
 
 	ad2 := &fakeAdder{}
 	m2 := newManager(t, path, ad2, n)
 	waitFor(t, "fetch after restart", fetched(m2, u, 8))
+	waitAdded(t, ad2)
 
-	if !m2.Feeds()[0].Items[4].Added {
-		t.Error("added mark lost on restart")
+	f = m2.Feeds()[0]
+	if len(f.Rules) != 2 || f.Rules[1].Dir != "/other" {
+		t.Errorf("rules after restart: %+v", f.Rules)
 	}
 
-	time.Sleep(50 * time.Millisecond)
-
-	links, _ = ad2.got()
-	if len(links) != 0 {
-		t.Fatalf("restart added %q", links)
+	if !f.Items[0].Added || !f.Items[4].Added {
+		t.Error("added marks lost on restart")
 	}
 
-	if m2.Feeds()[0].Filter != `show .* 1080p` {
-		t.Errorf("filter lost on restart: %q", m2.Feeds()[0].Filter)
+	err = m2.RemoveRule(u, 0)
+	if err != nil || len(m2.Feeds()[0].Rules) != 1 {
+		t.Errorf("remove rule: %v, %+v", err, m2.Feeds()[0].Rules)
+	}
+}
+
+// A feed followed with rules adds their matches once it is fetched.
+func TestRulesBeforeFetch(t *testing.T) {
+	srv := newFeedServer(t, "Wanted one", "Not this")
+	ad := &fakeAdder{}
+	m := newManager(t, "", ad, &notes{})
+
+	err := m.AddFeed(Feed{
+		URL: srv.URL + "/feed",
+		Rules: []Rule{
+			{
+				Include: "wanted",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	waitAdded(t, ad, 0)
+}
+
+// A feeds.json from before rules keeps its filter as the first rule.
+func TestOldFilter(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "feeds.json")
+
+	err := os.WriteFile(
+		path,
+		[]byte(`[{"url": "http://127.0.0.1:1/feed", "filter": "show.*1080p", "primed": true}]`),
+		0o600,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	m := newManager(t, path, &fakeAdder{}, &notes{})
+
+	rules := m.Feeds()[0].Rules
+	if len(rules) != 1 || rules[0].Include != "show.*1080p" {
+		t.Errorf("rules %+v", rules)
 	}
 }
 
@@ -336,8 +468,12 @@ func TestFeedErrorsAndEdits(t *testing.T) {
 			URL: "not a url",
 		},
 		{
-			URL:    srv.URL + "/feed",
-			Filter: "(",
+			URL: srv.URL + "/feed",
+			Rules: []Rule{
+				{
+					Include: "(",
+				},
+			},
 		},
 	}
 
@@ -368,9 +504,31 @@ func TestFeedErrorsAndEdits(t *testing.T) {
 		return m.Feeds()[0].Err != ""
 	})
 
-	err = m.SetFilter(u, "[")
+	bad := []Rule{
+		{
+			Include: "[",
+		},
+		{
+			Include: "ok",
+			Exclude: "(",
+		},
+		{
+			Include: "  ",
+		},
+	}
+
+	for _, r := range bad {
+		err = m.AddRule(u, r)
+		if err == nil {
+			t.Errorf("bad rule %+v taken", r)
+		}
+	}
+
+	err = m.SetRule(u, 5, Rule{
+		Include: "x",
+	})
 	if err == nil {
-		t.Error("bad filter taken")
+		t.Error("SetRule on a rule that is not there")
 	}
 
 	err = m.SetName(u, "  Mine ")

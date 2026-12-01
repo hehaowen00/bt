@@ -545,9 +545,102 @@ var paletteCmds = []paletteCmd{
 	},
 }
 
-// palette is every command, then a theme command for each theme.
-func palette() []paletteCmd {
-	out := slices.Clone(paletteCmds)
+// torrentOnly are the commands that act on the torrent selected, or on
+// the list, so are left out on the Feeds tab, where neither is in sight.
+var torrentOnly = map[string]bool{
+	cmdPause:      true,
+	cmdRecheck:    true,
+	cmdRemove:     true,
+	cmdDelete:     true,
+	cmdCopyMagnet: true,
+	cmdCopyHash:   true,
+	cmdCopyPath:   true,
+	cmdFilter:     true,
+}
+
+// feedCmds act on the feed, rule or item selected on the Feeds tab.
+var feedCmds = []paletteCmd{
+	{
+		cmdAddRule,
+		"a",
+		func(a *App) {
+			a.askRule(false)
+		},
+	},
+	{
+		cmdEditRule,
+		"e",
+		func(a *App) {
+			a.askRule(true)
+		},
+	},
+	{
+		cmdDropRule,
+		"",
+		func(a *App) {
+			a.askDropRule()
+		},
+	},
+	{
+		cmdAddItem,
+		"Enter",
+		func(a *App) {
+			a.addFeedItem()
+		},
+	},
+	{
+		cmdCopyItem,
+		"c",
+		func(a *App) {
+			a.copyItemLink()
+		},
+	},
+	{
+		cmdRenameFeed,
+		"n",
+		func(a *App) {
+			a.askFeedName()
+		},
+	},
+	{
+		cmdFetchFeed,
+		"r",
+		func(a *App) {
+			_, cur := a.feedList()
+			if cur == nil {
+				a.cmd.error(errNoFeed)
+				return
+			}
+
+			a.feeds.Refresh(cur.URL)
+			a.cmd.info(msgRefreshing, cur.Label())
+		},
+	},
+	{
+		cmdDropFeed,
+		"",
+		func(a *App) {
+			a.askDropFeed()
+		},
+	},
+}
+
+// palette is the commands for the tab shown, then a theme command for each
+// theme.
+func (a *App) palette() []paletteCmd {
+	var out []paletteCmd
+
+	onFeeds := a.onFeeds()
+
+	if onFeeds {
+		out = append(out, feedCmds...)
+	}
+
+	for _, c := range paletteCmds {
+		if !onFeeds || !torrentOnly[c.name] {
+			out = append(out, c)
+		}
+	}
 
 	for _, name := range ThemeNames() {
 		out = append(out, paletteCmd{
@@ -562,7 +655,7 @@ func palette() []paletteCmd {
 }
 
 func (a *App) askCommand() {
-	cmds := palette()
+	cmds := a.palette()
 	find := func(name string) (paletteCmd, bool) {
 		i := slices.IndexFunc(cmds, func(c paletteCmd) bool {
 			return c.name == name

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -60,7 +61,7 @@ func waitUntil(t *testing.T, what string, ok func() bool) {
 }
 
 func TestFeedsView(t *testing.T) {
-	a, s, u := newFeedApp(t, 110, 30)
+	a, s, u := newFeedApp(t, 110, 34)
 
 	press(a, "f")
 	a.draw()
@@ -70,59 +71,130 @@ func TestFeedsView(t *testing.T) {
 		t.Fatalf("empty feeds view:\n%s", got)
 	}
 
-	// follow the feed, with a filter
+	// follow the feed: the focus moves to its rules
 	press(a, "a")
 	a.cmd.paste(u)
 	pressKey(a, tcell.KeyEnter, 0)
-	press(a, "s01e\\d+ 1080p")
-	pressKey(a, tcell.KeyEnter, 0)
+
+	if a.fv.focus != paneRules {
+		t.Errorf("focus %d after following", a.fv.focus)
+	}
 
 	waitUntil(t, "the fetch", func() bool {
 		f := a.feeds.Feeds()
 		return len(f) == 1 && len(f[0].Items) == 2
 	})
 
+	// nothing is added without a rule
+	if len(a.sess.List()) != 0 {
+		t.Fatal("a feed with no rules added a torrent")
+	}
+
+	// a rule: include, exclude, folder; what it matches now is added
+	dir := t.TempDir()
+
+	press(a, "a")
+	press(a, `s01e\d+`)
+	pressKey(a, tcell.KeyEnter, 0)
+	press(a, "720p")
+	pressKey(a, tcell.KeyEnter, 0)
+	a.cmd.paste(dir)
+	pressKey(a, tcell.KeyEnter, 0)
+
+	if a.cmd.prompt != nil {
+		t.Fatalf("still asking %q", a.cmd.prompt.label)
+	}
+
+	waitUntil(t, "the rule's add", func() bool {
+		return len(a.sess.List()) == 1
+	})
+
+	name := a.sess.List()[0].Name
+	if name != "Big Show S01E01" {
+		t.Errorf("rule added %q", name)
+	}
+
+	d, _ := a.sess.Detail(a.sess.List()[0].Hash)
+	if d == nil || d.Dir != dir {
+		t.Errorf("saved in %v, want %s", d, dir)
+	}
+
+	waitUntil(t, "the added mark", func() bool {
+		return a.feeds.Feeds()[0].Items[0].Added
+	})
+
 	a.draw()
 	got = screenText(s)
 	t.Logf("\n%s", got)
 
-	wants := []string{"Test Releases", "Big Show S01E01 1080p", "Other Thing 720p", strMatches, "2026-12-01"}
+	wants := []string{
+		"Test Releases",
+		strRules,
+		`s01e\d+`,
+		"720p",
+		filepath.Base(dir),
+		"Big Show S01E01 1080p",
+		"Other Thing 720p",
+		strAdded,
+	}
 	for _, want := range wants {
 		if !strings.Contains(got, want) {
 			t.Errorf("screen lacks %q", want)
 		}
 	}
 
-	// the first fetch adds nothing by itself
-	if len(a.sess.List()) != 0 {
-		t.Fatal("the first fetch added a torrent")
-	}
-
-	// to the items, down one, and add it
+	// to the items, down one, and add it by hand
 	pressKey(a, tcell.KeyTab, 0)
 	press(a, "j")
 	pressKey(a, tcell.KeyEnter, 0)
 
 	waitUntil(t, "the add", func() bool {
-		return len(a.sess.List()) == 1
-	})
-	waitUntil(t, "the added mark", func() bool {
-		return a.feeds.Feeds()[0].Items[1].Added
+		return len(a.sess.List()) == 2
 	})
 
-	name := a.sess.List()[0].Name
-	if name != "Other Thing" {
-		t.Errorf("added %q", name)
+	// change the rule: each prompt starts with what is there
+	pressKey(a, tcell.KeyBacktab, 0)
+	pressKey(a, tcell.KeyEnter, 0)
+
+	text := a.cmd.prompt.edit.String()
+	if text != `s01e\d+` {
+		t.Errorf("include prompt starts with %q", text)
 	}
 
-	a.draw()
-	got = screenText(s)
+	pressKey(a, tcell.KeyEnter, 0)
 
-	if !strings.Contains(got, strAdded) {
-		t.Errorf("no Added mark:\n%s", got)
+	text = a.cmd.prompt.edit.String()
+	if text != "720p" {
+		t.Errorf("exclude prompt starts with %q", text)
 	}
 
-	// rename, then the filter: its prompt starts with the filter as it is
+	pressKey(a, tcell.KeyCtrlU, 0)
+	pressKey(a, tcell.KeyEnter, 0)
+	pressKey(a, tcell.KeyEnter, 0)
+
+	rules := a.feeds.Feeds()[0].Rules
+	if len(rules) != 1 || rules[0].Exclude != "" || rules[0].Dir != dir {
+		t.Errorf("rules after the edit: %+v", rules)
+	}
+
+	// a rule that does not compile is refused at its prompt
+	press(a, "a")
+	press(a, "(")
+	pressKey(a, tcell.KeyEnter, 0)
+
+	if a.cmd.prompt != nil || len(a.feeds.Feeds()[0].Rules) != 1 {
+		t.Error("a broken include was taken")
+	}
+
+	// delete the rule, then rename and unfollow the feed
+	press(a, "dd")
+	press(a, "y")
+
+	nRules := len(a.feeds.Feeds()[0].Rules)
+	if nRules != 0 {
+		t.Errorf("%d rules after deleting", nRules)
+	}
+
 	pressKey(a, tcell.KeyEscape, 0)
 	press(a, "n")
 	press(a, "Mine")
@@ -133,22 +205,6 @@ func TestFeedsView(t *testing.T) {
 		t.Errorf("label %q", l)
 	}
 
-	press(a, "e")
-
-	text := a.cmd.prompt.edit.String()
-	if text != `s01e\d+ 1080p` {
-		t.Errorf("filter prompt starts with %q", text)
-	}
-
-	pressKey(a, tcell.KeyCtrlU, 0)
-	pressKey(a, tcell.KeyEnter, 0)
-
-	filter := a.feeds.Feeds()[0].Filter
-	if filter != "" {
-		t.Errorf("filter %q after clearing", filter)
-	}
-
-	// stop following it, and back to the torrents
 	press(a, "dd")
 	press(a, "y")
 
@@ -166,7 +222,7 @@ func TestFeedsView(t *testing.T) {
 	a.draw()
 
 	got = screenText(s)
-	if !strings.Contains(got, "Other Thing") {
+	if !strings.Contains(got, "Other Thing") || !strings.Contains(got, "Big Show S01E01") {
 		t.Errorf("torrent list:\n%s", got)
 	}
 }
@@ -285,10 +341,10 @@ func TestTabs(t *testing.T) {
 	}
 
 	// the feeds page keeps its place between visits
-	a.fv.focus = focusItems
+	a.fv.focus = paneItems
 	press(a, "]")
 
-	if a.fv.focus != focusItems {
+	if a.fv.focus != paneItems {
 		t.Error("feeds focus lost")
 	}
 
@@ -314,5 +370,75 @@ func TestNoFeedsTab(t *testing.T) {
 
 	if a.page != pageTorrents {
 		t.Error("] left the only tab")
+	}
+}
+
+// The palette opens on the Feeds tab, with the commands for feeds and
+// without those for the torrent selected out of sight.
+func TestFeedsPalette(t *testing.T) {
+	a, _, u := newFeedApp(t, 100, 30)
+
+	err := a.feeds.AddFeed(feed.Feed{
+		URL: u,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	press(a, "f")
+
+	openKeys := []func(){
+		func() {
+			press(a, ":")
+		},
+		func() {
+			pressKey(a, tcell.KeyCtrlP, 0)
+		},
+	}
+
+	for i, open := range openKeys {
+		open()
+
+		if a.cmd.prompt == nil || a.cmd.prompt.label != promptCommand {
+			t.Fatalf("key %d did not open the palette", i)
+		}
+
+		names := strings.Join(a.cmd.prompt.matches, "|")
+
+		wants := []string{cmdAddRule, cmdEditRule, cmdDropFeed, cmdHelp, cmdTorrents}
+		for _, want := range wants {
+			if !strings.Contains(names, want) {
+				t.Errorf("palette lacks %q: %s", want, names)
+			}
+		}
+
+		nots := []string{cmdPause, cmdRemove, cmdCopyMagnet}
+		for _, not := range nots {
+			if strings.Contains(names, not) {
+				t.Errorf("palette has %q on the Feeds tab", not)
+			}
+		}
+
+		pressKey(a, tcell.KeyEscape, 0)
+	}
+
+	// a command from it works
+	press(a, ":")
+	press(a, "add rule")
+	pressKey(a, tcell.KeyEnter, 0)
+
+	if a.cmd.prompt == nil || a.cmd.prompt.label != promptRuleInclude {
+		t.Fatalf("Add Rule did not ask for the rule")
+	}
+
+	pressKey(a, tcell.KeyEscape, 0)
+
+	// and the Torrents tab has its own commands, not those for feeds
+	press(a, "[")
+	press(a, ":")
+
+	names := strings.Join(a.cmd.prompt.matches, "|")
+	if !strings.Contains(names, cmdPause) || strings.Contains(names, cmdAddRule) {
+		t.Errorf("torrents palette: %s", names)
 	}
 }

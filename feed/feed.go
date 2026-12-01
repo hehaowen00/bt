@@ -1,6 +1,6 @@
 // Package feed follows RSS and Atom feeds of torrents: it fetches them on a
-// timer, lists their items, and adds the new items whose titles match a
-// feed's filter.
+// timer, lists their items, and adds the items its rules pick, both those in
+// a feed when a rule is made and those that appear later.
 package feed
 
 import (
@@ -14,7 +14,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -42,8 +41,8 @@ type Config struct {
 	Adder    Adder
 	Interval time.Duration // 0 for DefaultInterval
 
-	// Notify reports torrents added by a filter, and failures, from the
-	// manager's goroutines.
+	// Notify reports torrents added, and failures, from the manager's
+	// goroutines.
 	Notify func(name, msg string, isErr bool)
 
 	// Changed is called, from the manager's goroutines, when what Feeds
@@ -55,9 +54,9 @@ type Config struct {
 
 // A Feed is what the user set up.
 type Feed struct {
-	URL    string `json:"url"`
-	Name   string `json:"name,omitempty"`
-	Filter string `json:"filter,omitempty"` // a regular expression; "" adds nothing by itself
+	URL   string `json:"url"`
+	Name  string `json:"name,omitempty"`
+	Rules []Rule `json:"rules,omitempty"` // none adds nothing by itself
 }
 
 // Info is a feed as it stands, for showing.
@@ -77,10 +76,13 @@ func (i Info) Label() string { return firstOf(i.Name, i.Title, i.URL) }
 type feedState struct {
 	Feed
 
-	re       *regexp.Regexp
-	primed   bool     // fetched once: later items are new
-	seen     []string // item IDs, newest first
+	rules    []*compiledRule
+	pending  []*compiledRule // rules made before the first fetch, to apply after it
+	primed   bool            // fetched once ever: later items are new
+	fetched  bool            // fetched since bt started: items is the feed
+	seen     []string        // item IDs, newest first
 	added    map[string]bool
+	adding   map[string]bool
 	title    string
 	items    []Item
 	updated  time.Time
@@ -88,9 +90,24 @@ type feedState struct {
 	fetching bool
 }
 
+func (f *feedState) label() string { return firstOf(f.Name, f.title, f.URL) }
+
+func newFeedState(f Feed, rules []*compiledRule) *feedState {
+	fs := &feedState{
+		Feed:   f,
+		rules:  rules,
+		added:  map[string]bool{},
+		adding: map[string]bool{},
+	}
+	fs.syncRules()
+
+	return fs
+}
+
 type savedFeed struct {
 	Feed
 
+	Filter string   `json:"filter,omitempty"` // before rules: one include pattern
 	Title  string   `json:"title,omitempty"`
 	Primed bool     `json:"primed,omitempty"`
 	Seen   []string `json:"seen,omitempty"`
@@ -241,11 +258,24 @@ func (m *Manager) Feeds() []Info {
 
 		for j := range items {
 			items[j].Added = f.added[items[j].ID]
-			items[j].Matches = f.re != nil && f.re.MatchString(items[j].Title)
+			items[j].Rule = -1
+
+			for k, r := range f.rules {
+				if r.matches(items[j].Title) {
+					items[j].Rule = k
+					items[j].Matches = true
+
+					break
+				}
+			}
 		}
 
 		out[i] = Info{
-			Feed:     f.Feed,
+			Feed: Feed{
+				URL:   f.URL,
+				Name:  f.Name,
+				Rules: slices.Clone(f.Rules),
+			},
 			Title:    f.title,
 			Updated:  f.updated,
 			Err:      f.err,
@@ -255,21 +285,6 @@ func (m *Manager) Feeds() []Info {
 	}
 
 	return out
-}
-
-// CompileFilter is the filter as Manager matches it: a regular expression,
-// ignoring case.
-func CompileFilter(filter string) (*regexp.Regexp, error) {
-	if strings.TrimSpace(filter) == "" {
-		return nil, nil
-	}
-
-	re, err := regexp.Compile("(?i)" + filter)
-	if err != nil {
-		return nil, fmt.Errorf("filter: %w", err)
-	}
-
-	return re, nil
 }
 
 // CheckURL reports whether u can be a feed's address.
@@ -282,8 +297,8 @@ func CheckURL(u string) error {
 	return nil
 }
 
-// AddFeed follows a new feed. Its present items are listed but not added by
-// the filter: only those that appear later are.
+// AddFeed follows a new feed. Once it is fetched, the items its rules match
+// are added, as with any new rule.
 func (m *Manager) AddFeed(f Feed) error {
 	f.URL = strings.TrimSpace(f.URL)
 
@@ -292,9 +307,13 @@ func (m *Manager) AddFeed(f Feed) error {
 		return err
 	}
 
-	re, err := CompileFilter(f.Filter)
-	if err != nil {
-		return err
+	rules := make([]*compiledRule, len(f.Rules))
+
+	for i, r := range f.Rules {
+		rules[i], err = compileRule(r)
+		if err != nil {
+			return err
+		}
 	}
 
 	m.mu.Lock()
@@ -304,11 +323,9 @@ func (m *Manager) AddFeed(f Feed) error {
 		return fmt.Errorf("already following %s", f.URL)
 	}
 
-	m.feeds = append(m.feeds, &feedState{
-		Feed:  f,
-		re:    re,
-		added: map[string]bool{},
-	})
+	fs := newFeedState(f, rules)
+	fs.pending = rules
+	m.feeds = append(m.feeds, fs)
 	m.saveLocked()
 	m.mu.Unlock()
 
@@ -316,19 +333,6 @@ func (m *Manager) AddFeed(f Feed) error {
 	m.Refresh(f.URL)
 
 	return nil
-}
-
-// SetFilter changes the filter of the feed at u.
-func (m *Manager) SetFilter(u, filter string) error {
-	re, err := CompileFilter(filter)
-	if err != nil {
-		return err
-	}
-
-	return m.update(u, func(f *feedState) {
-		f.Filter = filter
-		f.re = re
-	})
 }
 
 // SetName changes the name of the feed at u; "" uses the feed's own title.
@@ -376,7 +380,8 @@ func (m *Manager) Remove(u string) error {
 }
 
 // AddItem adds the item with the given ID from the feed at u, in the
-// background, and reports how it went through Notify.
+// background, and reports how it went through Notify. It is saved where
+// the first rule that matches it says, if one does.
 func (m *Manager) AddItem(u, id string) {
 	m.mu.Lock()
 
@@ -395,37 +400,53 @@ func (m *Manager) AddItem(u, id string) {
 	}
 
 	it := f.items[i]
-	label := firstOf(f.Name, f.title, f.URL)
-	m.mu.Unlock()
 
-	m.wg.Add(1)
-
-	go func() {
-		defer m.wg.Done()
-
-		m.addItem(u, label, it, false)
-	}()
-}
-
-func (m *Manager) addItem(u, label string, it Item, auto bool) {
-	name, err := m.addLink(it.Link)
-	if err != nil {
-		m.cfg.Notify(label, fmt.Sprintf("could not add %s: %v", it.Title, err), true)
+	if f.adding[it.ID] {
+		m.mu.Unlock()
 		return
 	}
+
+	dir := ""
+
+	r := f.match(it.Title)
+	if r != nil {
+		dir = r.Dir
+	}
+
+	m.startLocked(f, []job{
+		{
+			item: it,
+			dir:  dir,
+		},
+	})
+	m.mu.Unlock()
+}
+
+func (m *Manager) addItem(u, label string, j job) {
+	it := j.item
+	name, err := m.addLink(it.Link, j.dir)
 
 	m.mu.Lock()
 
 	f := m.find(u)
 	if f != nil {
-		f.added[it.ID] = true
-		m.saveLocked()
+		delete(f.adding, it.ID)
+
+		if err == nil {
+			f.added[it.ID] = true
+			m.saveLocked()
+		}
 	}
 
 	m.mu.Unlock()
 	m.cfg.Changed()
 
-	if auto {
+	if err != nil {
+		m.cfg.Notify(label, fmt.Sprintf("could not add %s: %v", it.Title, err), true)
+		return
+	}
+
+	if j.auto {
 		m.cfg.Notify(label, "matched and added "+name, false)
 	} else {
 		m.cfg.Notify(label, "added "+name, false)
@@ -437,9 +458,9 @@ type errMagnet struct{ link string }
 
 func (e errMagnet) Error() string { return "redirected to a magnet link" }
 
-func (m *Manager) addLink(link string) (string, error) {
+func (m *Manager) addLink(link, dir string) (string, error) {
 	if !isHTTP(link) {
-		return m.cfg.Adder.Add(link, "")
+		return m.cfg.Adder.Add(link, dir)
 	}
 
 	client := *m.cfg.Client
@@ -462,14 +483,14 @@ func (m *Manager) addLink(link string) (string, error) {
 	var em errMagnet
 
 	if errors.As(err, &em) {
-		return m.cfg.Adder.Add(em.link, "")
+		return m.cfg.Adder.Add(em.link, dir)
 	}
 
 	if err != nil {
 		return "", err
 	}
 
-	name, err := m.cfg.Adder.AddData(data, "")
+	name, err := m.cfg.Adder.AddData(data, dir)
 	if err != nil {
 		return "", fmt.Errorf("%s did not give a .torrent file: %w", link, err)
 	}
@@ -509,7 +530,7 @@ func (m *Manager) get(client *http.Client, u string, limit int64) ([]byte, error
 }
 
 // fetch reads the feed at u, keeps its items, and adds the new ones the
-// filter matches.
+// rules match, and every match of a rule made before the first fetch.
 func (m *Manager) fetch(u string) {
 	data, err := m.get(m.cfg.Client, u, maxFeed)
 
@@ -551,28 +572,38 @@ func (m *Manager) fetch(u string) {
 	f.items = items
 	f.updated = time.Now()
 
-	var auto []Item
+	var jobs []job
 
-	for _, it := range items {
-		if f.primed && f.re != nil && !slices.Contains(f.seen, it.ID) && !f.added[it.ID] && f.re.MatchString(it.Title) {
-			auto = append(auto, it)
+	taken := map[string]bool{}
+	take := func(js []job) {
+		for _, j := range js {
+			if !taken[j.item.ID] {
+				taken[j.item.ID] = true
+				jobs = append(jobs, j)
+			}
 		}
 	}
 
+	for _, r := range f.pending {
+		if slices.Contains(f.rules, r) {
+			take(f.jobsFor(r, false))
+		}
+	}
+
+	if f.primed {
+		for _, r := range f.rules {
+			take(f.jobsFor(r, true))
+		}
+	}
+
+	f.pending = nil
 	f.primed = true
+	f.fetched = true
 	f.seen = remember(f.seen, items)
-	label := firstOf(f.Name, f.title, f.URL)
 	m.saveLocked()
+	m.startLocked(f, jobs)
 	m.mu.Unlock()
 	m.cfg.Changed()
-
-	for _, it := range auto {
-		if m.ctx.Err() != nil {
-			return
-		}
-
-		m.addItem(u, label, it, true)
-	}
 }
 
 // remember puts the IDs of items first in seen, keeping maxSeen of the
@@ -629,29 +660,41 @@ func (m *Manager) load() error {
 	var bad []string
 
 	for _, s := range saved {
-		re, err := CompileFilter(s.Filter)
-		if err != nil {
-			bad = append(bad, s.URL)
+		// a filter from before rules is the feed's first rule
+		if s.Filter != "" && len(s.Rules) == 0 {
+			s.Rules = []Rule{
+				{
+					Include: s.Filter,
+				},
+			}
 		}
 
-		added := map[string]bool{}
+		var rules []*compiledRule
+
+		for _, r := range s.Rules {
+			cr, err := compileRule(r)
+			if err != nil {
+				bad = append(bad, fmt.Sprintf("%s (%s)", s.URL, r.Include))
+				continue
+			}
+
+			rules = append(rules, cr)
+		}
+
+		f := newFeedState(s.Feed, rules)
+		f.title = s.Title
+		f.primed = s.Primed
+		f.seen = s.Seen
 
 		for _, id := range s.Added {
-			added[id] = true
+			f.added[id] = true
 		}
 
-		m.feeds = append(m.feeds, &feedState{
-			Feed:   s.Feed,
-			re:     re,
-			title:  s.Title,
-			primed: s.Primed,
-			seen:   s.Seen,
-			added:  added,
-		})
+		m.feeds = append(m.feeds, f)
 	}
 
 	if len(bad) > 0 {
-		return fmt.Errorf("feeds with filters that do not compile, so add nothing: %s", strings.Join(bad, ", "))
+		return fmt.Errorf("rules dropped, as they do not compile: %s", strings.Join(bad, ", "))
 	}
 
 	return nil
