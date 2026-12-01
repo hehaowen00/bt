@@ -9,12 +9,14 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 
+	"bt/feed"
 	"bt/torrent"
 )
 
 type Config struct {
 	DownloadDir string
 	Theme       string
+	Feeds       *feed.Manager // nil: no feeds view
 }
 
 const (
@@ -55,6 +57,12 @@ type App struct {
 	help    *helpView
 	pending rune // the first key of a two-key command: g, d or y
 
+	feeds *feed.Manager
+	fv    *feedView // made on the first visit to the Feeds tab
+	page  int
+	pageX [numPages + 1]int // where each tab starts, for the mouse
+	tabsY int
+
 	browse       *browser
 	browseDir    string // where browsing last was, where the next starts
 	browseHidden bool
@@ -74,6 +82,11 @@ type App struct {
 
 type eventTick struct{ tcell.EventTime }
 
+type eventAdd struct {
+	tcell.EventTime
+	src string
+}
+
 type eventNotify struct {
 	tcell.EventTime
 	name, msg string
@@ -82,9 +95,10 @@ type eventNotify struct {
 
 func New(s tcell.Screen, sess *torrent.Session, cfg Config) *App {
 	a := &App{
-		s:    s,
-		sess: sess,
-		cfg:  cfg,
+		s:     s,
+		sess:  sess,
+		cfg:   cfg,
+		feeds: cfg.Feeds,
 	}
 
 	t, ok := themeByName(cfg.Theme)
@@ -121,6 +135,16 @@ func (a *App) Add(src string) {
 	}
 
 	a.cmd.info(msgAdded, name)
+}
+
+// Send adds a torrent from any goroutine, for one handed over by another
+// process.
+func (a *App) Send(src string) {
+	ev := &eventAdd{
+		src: src,
+	}
+	ev.SetEventNow()
+	_ = a.s.PostEvent(ev)
 }
 
 // Quit ends Run, from any goroutine.
@@ -176,6 +200,11 @@ func (a *App) Run() {
 				a.cmd.info(msgFinished, ev.name, ev.msg)
 			}
 
+			a.refresh()
+		case *eventFeeds:
+			a.refresh()
+		case *eventAdd:
+			a.Add(ev.src)
 			a.refresh()
 		case *eventMakeProgress:
 			a.cmd.info(msgHashing, ev.name, ev.percent)
@@ -329,7 +358,11 @@ func (a *App) pasteEvent(ev *tcell.EventPaste) {
 	text := a.pasteBuf.String()
 
 	if a.cmd.prompt == nil && a.help == nil && a.browse == nil {
-		a.askAdd("")
+		if a.onFeeds() {
+			a.askFeedURL("")
+		} else {
+			a.askAdd("")
+		}
 	}
 
 	a.cmd.paste(text)
@@ -363,6 +396,15 @@ func (a *App) mouse(ev *tcell.EventMouse) {
 			a.help.scroll(3)
 		}
 
+		return
+	}
+
+	if pressed && a.tabMouse(x, y) {
+		return
+	}
+
+	if a.onFeeds() {
+		a.feedMouse(btn, pressed, y)
 		return
 	}
 

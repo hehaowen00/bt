@@ -13,7 +13,7 @@ DESTDIR ?=
 
 .DEFAULT_GOAL := help
 .PHONY: help build run test lint lint-fix fmt vet install uninstall clean \
-        macos-install linux-install windows-install
+        macos-install linux-install windows-install linux-magnet
 
 help:
 	@awk -F':.*## ' '/^## /{printf "\n%s\n", substr($$0,4); next} /^[a-z0-9-]+:.*## /{printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -56,5 +56,16 @@ linux-install: ## install, checking this is Linux
 windows-install: ## install, checking this is Windows (from Git Bash or MSYS2)
 	$(call only-on,windows)
 	$(MAKE) install
-uninstall: ## remove the binary
-	rm -f "$(DESTDIR)$(PREFIX)/bin/$(BIN)"
+uninstall: ## remove the binary and the magnet handler
+	rm -f "$(DESTDIR)$(PREFIX)/bin/$(BIN)" "$(DESTDIR)$(APPS)/bt.desktop"
+
+## Magnet links
+# Exec gets the full path: a launcher's PATH often lacks ~/.local/bin
+APPS := $(PREFIX)/share/applications
+linux-magnet: install ## install, then make bt open magnet links (in a terminal, or the bt already open)
+	$(call only-on,linux)
+	mkdir -p "$(DESTDIR)$(APPS)"
+	sed 's|^Exec=bt |Exec=$(PREFIX)/bin/$(BIN) |' bt.desktop > "$(DESTDIR)$(APPS)/bt.desktop"
+	-update-desktop-database "$(DESTDIR)$(APPS)" 2>/dev/null
+	xdg-mime default bt.desktop x-scheme-handler/magnet
+	@echo "magnet links now open in bt: $$(xdg-mime query default x-scheme-handler/magnet)"

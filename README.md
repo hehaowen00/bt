@@ -22,6 +22,8 @@ one binary with no daemon behind it.
 - Torrents, their progress and file choices carry over between runs.
 - Only verified pieces are written, each once; progress is saved at most
   every 30 seconds.
+- RSS and Atom feeds of torrents: browse their items and add them, or let
+  a filter add new matching items as they appear.
 - Seven colour themes, mouse support, and a command palette.
 
 ## Installation
@@ -58,8 +60,13 @@ files, folders first, with their size, creation and modification times and
 permissions. Enter (or `l`, →) opens a folder or adds the file, `-` (or
 `h`, ←, Backspace) goes up, `I` shows hidden files, and Esc or `q` closes it.
 
-The screen has the torrent list at the top and a detail pane below it, with
-four tabs: General, Files, Peers and Trackers. Errors and questions appear
+Tabs along the top row switch between the torrents and the feeds; each
+shows how many it holds. `[` and `]` (or `gt` and `gT`) go to the tab
+before or after, Alt-1 and Alt-2 go straight to one, and a click on a tab
+opens it.
+
+The Torrents tab has the torrent list at the top and a detail pane below
+it, with four tabs: General, Files, Peers and Trackers. Errors and questions appear
 on the bottom line.
 
 | key                    | action                                     |
@@ -70,11 +77,14 @@ on the bottom line.
 | Ctrl-D Ctrl-U          | half a screen down, up                     |
 | Tab Enter Esc          | move between the list and the detail pane  |
 | `h` `l` ← → `1`–`4`    | General, Files, Peers, Trackers tab        |
+| `[` `]` `gt` `gT`      | the Torrents or Feeds tab                  |
+| Alt-1 Alt-2            | the Torrents tab, the Feeds tab            |
 | `a`                    | add a .torrent file or magnet link         |
 | `A`                    | add, choosing the folder to save in        |
 | `o`                    | browse for a .torrent file and add it      |
 | Ctrl-O                 | in the add prompt: browse for the file     |
 | `n`                    | make a torrent from a file or folder       |
+| `f`                    | the Feeds tab                              |
 | Space `p`              | pause or resume                            |
 | Space                  | in the Files tab: download or skip the file |
 | `+` `-`                | in the Files tab: download or skip every file |
@@ -87,6 +97,32 @@ on the bottom line.
 | `t`                    | next theme                                 |
 | `?` F1                 | every key                                  |
 | `q` Ctrl-Q Ctrl-C      | quit; torrents resume next time; Ctrl-Q works from any screen |
+
+Press `f` for the Feeds tab. The top pane lists the feeds you follow, the bottom
+the items of the one selected: their title, size, when they were posted,
+and whether they match the feed's filter or were added already. Feeds are
+fetched when bt starts and every 30 minutes after.
+
+| key (in feeds)         | action                                     |
+| ---------------------- | ------------------------------------------ |
+| Tab Enter Esc          | move between the feeds and the items       |
+| Enter Space            | on an item: add it                         |
+| `a`, or paste a URL    | follow a feed, then give its filter        |
+| `e`                    | change the filter                          |
+| `n`                    | rename the feed                            |
+| `r` `R`                | fetch this feed, or every feed, now        |
+| `dd` Delete            | stop following the feed                    |
+| `yy` `c`               | copy the item's link                       |
+
+A filter is a regular expression matched against item titles, ignoring
+case: `show name.*1080p` adds each new 1080p episode, `.` adds everything
+new, and an empty filter adds nothing by itself. Only items that appear
+after a feed is followed are added this way, never the ones already in it,
+and an item is added once even if it leaves the feed and comes back.
+Feeds, filters and what was seen are kept in `feeds.json` in the state
+folder. An item's `.torrent` file is preferred to its magnet link, since it
+needs no wait for metadata; trackers' `torrent:magnetURI` and
+`nyaa:infoHash` tags are understood too.
 
 The palette also copies the info hash or the path and picks a theme by
 name. Copying goes through the terminal (OSC 52), so it works over SSH.

@@ -23,6 +23,11 @@ const (
 	strNoPeers    = "No Peers Connected"
 	strNoTrackers = "No Trackers"
 	strNoneChosen = "No Torrent Selected"
+	strFeeds      = "Feeds"
+	strItems      = "Items"
+	strNoFeeds    = "No Feeds · a to Add One"
+	strNoItems    = "No Items"
+	strFetching   = "Fetching…"
 )
 
 // List columns.
@@ -47,6 +52,11 @@ const (
 	colCreated  = "Created"
 	colModified = "Modified"
 	colMode     = "Mode"
+	colItems    = "Items"
+	colFilter   = "Filter"
+	colUpdated  = "Updated"
+	colTitle    = "Title"
+	colPosted   = "Posted"
 )
 
 // General tab labels.
@@ -82,6 +92,9 @@ const (
 	strPortInfo    = "Port %d"
 	strNoPort      = "No incoming port"
 	strFilterLabel = "Filter: %s"
+	strNoFilter    = "No filter: nothing added by itself"
+	strAdded       = "Added"
+	strMatches     = "Matches"
 )
 
 // Prompts and messages.
@@ -118,6 +131,22 @@ const (
 	errNotFilesTab  = "Files can be chosen in the Files tab"
 	msgHiddenShown  = "Hidden files shown"
 	msgHiddenHidden = "Hidden files hidden"
+	promptFeedURL   = "Feed URL: "
+	promptFeedName  = "Name (empty for the feed's own title): "
+	promptFeedRule  = "Add new items matching (regex, empty for none): "
+	promptFeedDrop  = "Stop following %s? (y/n)"
+	msgFeedAdded    = "Following %s"
+	msgFeedRemoved  = "Stopped following %s"
+	msgFeedRule     = "%s: new items matching %s will be added"
+	msgFeedNoRule   = "%s: nothing will be added by itself"
+	msgFeedRenamed  = "Renamed to %s"
+	msgRefreshing   = "Fetching %s"
+	msgRefreshAll   = "Fetching every feed"
+	msgAddingItem   = "Adding %s"
+	msgCopiedLink   = "Copied the link"
+	errNoFeed       = "No feed selected"
+	errNoItem       = "No item selected"
+	errNoFeeds      = "Feeds are not available"
 )
 
 // Command palette entries.
@@ -138,6 +167,10 @@ const (
 	cmdTheme      = "Theme: %s"
 	cmdHelp       = "Help"
 	cmdQuit       = "Quit"
+	cmdFeeds      = "Feeds"
+	cmdTorrents   = "Torrents"
+	cmdAddFeed    = "Follow a Feed"
+	cmdRefresh    = "Fetch Every Feed"
 )
 
 // Help screen sections.
@@ -146,6 +179,7 @@ const (
 	helpTorrents = "Torrents"
 	helpFiles    = "Files"
 	helpBrowsing = "Open Torrent"
+	helpFeeds    = "Feeds"
 	helpFinding  = "Finding"
 	helpCommands = "Commands"
 	helpLeaving  = "Leaving"
@@ -187,6 +221,14 @@ var helpSections = []helpSection{
 			{
 				"h l  ← →  1 2 3 4",
 				"General, Files, Peers or Trackers tab",
+			},
+			{
+				"[ ]  gt gT",
+				"The tab before or after: Torrents, Feeds",
+			},
+			{
+				"Alt-1 Alt-2",
+				"The Torrents or Feeds tab",
 			},
 			{
 				"Mouse",
@@ -241,6 +283,10 @@ var helpSections = []helpSection{
 				"yy  c",
 				"Copy the magnet link",
 			},
+			{
+				"f",
+				"The Feeds tab: follow RSS and Atom feeds of torrents",
+			},
 		},
 	},
 	{
@@ -274,6 +320,43 @@ var helpSections = []helpSection{
 			{
 				"Esc  q",
 				"Close the browser",
+			},
+		},
+	},
+	{
+		helpFeeds,
+		[]helpKey{
+			{
+				"Tab  Enter  Esc",
+				"Move between the feeds and the items",
+			},
+			{
+				"Enter  Space",
+				"On an item: add it",
+			},
+			{
+				"a  Paste",
+				"Follow a feed, and set what it adds by itself",
+			},
+			{
+				"e",
+				"Change the filter: new items matching it are added",
+			},
+			{
+				"n",
+				"Rename the feed",
+			},
+			{
+				"r  R",
+				"Fetch this feed, or every feed, now",
+			},
+			{
+				"dd  Delete",
+				"Stop following the feed",
+			},
+			{
+				"yy  c",
+				"Copy the item's link",
 			},
 		},
 	},

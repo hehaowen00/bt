@@ -17,6 +17,8 @@ import (
 	"github.com/gdamore/tcell/v2"
 
 	"bt/app"
+	"bt/feed"
+	"bt/ipc"
 	"bt/terminal"
 	"bt/torrent"
 )
@@ -151,6 +153,28 @@ func expandHome(p string) string {
 	return filepath.Join(home, rest)
 }
 
+// absPaths makes the files among srcs absolute, since the bt they go to
+// runs in another folder.
+func absPaths(srcs []string) []string {
+	out := make([]string, len(srcs))
+
+	for i, src := range srcs {
+		out[i] = src
+
+		_, err := os.Stat(src)
+		if err != nil {
+			continue
+		}
+
+		abs, err := filepath.Abs(src)
+		if err == nil {
+			out[i] = abs
+		}
+	}
+
+	return out
+}
+
 func main() {
 	for _, a := range os.Args[1:] {
 		if a == "-h" || a == "--help" {
@@ -159,19 +183,53 @@ func main() {
 		}
 	}
 
+	// a bt already open takes the links, so a clicked magnet link lands there
+	// rather than in a second bt fighting over the port and state
+	if len(os.Args) > 1 {
+		err := ipc.Send(ipc.Path(), absPaths(os.Args[1:]))
+		if err == nil {
+			return
+		}
+	}
+
 	cfg, cfgErr := loadConfig()
 
 	var ui atomic.Pointer[app.App]
 
+	stateDir := xdg("XDG_STATE_HOME", filepath.Join(".local", "state"))
+
 	sess, sessErr := torrent.New(torrent.Config{
 		DownloadDir: cfg.downloadDir,
-		StateDir:    xdg("XDG_STATE_HOME", filepath.Join(".local", "state")),
+		StateDir:    stateDir,
 		Port:        cfg.port,
 		DHT:         cfg.dht,
 		SeedRatio:   cfg.seedRatio,
 		Notify: func(name, msg string, isErr bool) {
 			if a := ui.Load(); a != nil {
 				a.Notify(name, msg, isErr)
+			}
+		},
+	})
+
+	feedsPath := ""
+
+	if stateDir != "" {
+		feedsPath = filepath.Join(stateDir, "feeds.json")
+	}
+
+	feeds, feedsErr := feed.New(feed.Config{
+		Path:  feedsPath,
+		Adder: sess,
+		Notify: func(name, msg string, isErr bool) {
+			a := ui.Load()
+			if a != nil {
+				a.Notify(name, msg, isErr)
+			}
+		},
+		Changed: func() {
+			a := ui.Load()
+			if a != nil {
+				a.FeedsChanged()
 			}
 		},
 	})
@@ -189,6 +247,7 @@ func main() {
 	}
 
 	if err != nil {
+		feeds.Close()
 		sess.Close()
 		fmt.Fprintln(os.Stderr, "bt:", err)
 		os.Exit(1)
@@ -197,14 +256,23 @@ func main() {
 	a := app.New(screen, sess, app.Config{
 		DownloadDir: cfg.downloadDir,
 		Theme:       cfg.theme,
+		Feeds:       feeds,
 	})
 	ui.Store(a)
+
+	// links from other processes, such as a browser's magnet handler
+	srv, err := ipc.Listen(ipc.Path(), a.Send)
+	if err != nil {
+		a.Error("not listening for links: %v", err)
+	}
 
 	switch {
 	case cfgErr != nil:
 		a.Error("%v", cfgErr)
 	case sessErr != nil:
 		a.Error("%v", sessErr)
+	case feedsErr != nil:
+		a.Error("%v", feedsErr)
 	}
 
 	for _, src := range os.Args[1:] {
@@ -221,6 +289,12 @@ func main() {
 	}()
 
 	a.Run()
+
+	if srv != nil {
+		srv.Close()
+	}
+
 	screen.Fini()
+	feeds.Close()
 	sess.Close()
 }

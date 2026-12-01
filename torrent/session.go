@@ -209,6 +209,17 @@ func (s *Session) Add(src, dir string) (string, error) {
 	return s.add(m, dir, false)
 }
 
+// AddData adds the .torrent file held in data, as one fetched from a feed,
+// saving into dir ("" for the default), and returns the torrent's name.
+func (s *Session) AddData(data []byte, dir string) (string, error) {
+	m, err := metainfo.Load(data)
+	if err != nil {
+		return "", err
+	}
+
+	return s.add(m, dir, false)
+}
+
 // Seed adds a torrent just made from the files in dir, as complete, so they
 // are not hashed a second time.
 func (s *Session) Seed(m *metainfo.Torrent, dir string) (string, error) {

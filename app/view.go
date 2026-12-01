@@ -22,11 +22,16 @@ func (a *App) draw() {
 	}
 	cv.fill(stNormal)
 
-	if a.browse != nil || a.help != nil {
-		if a.browse != nil {
-			a.browse.draw(cv.sub(0, 0, w, h-1))
-		} else {
-			a.help.draw(cv.sub(0, 0, w, h-1))
+	a.drawTabs(cv, 0)
+
+	if a.browse != nil || a.help != nil || a.onFeeds() {
+		switch {
+		case a.browse != nil:
+			a.browse.draw(cv.sub(0, 1, w, h-2))
+		case a.help != nil:
+			a.help.draw(cv.sub(0, 1, w, h-2))
+		default:
+			a.drawFeeds(cv.sub(0, 1, w, h-3))
 		}
 
 		a.drawStatus(cv, h-2)
@@ -36,17 +41,17 @@ func (a *App) draw() {
 		return
 	}
 
-	body := h - 2
+	body := h - 3
 	detailH := 0
 
 	if body >= 16 {
 		detailH = max(9, body*11/20)
 	}
 
-	a.drawList(cv.sub(0, 0, w, body-detailH))
+	a.drawList(cv.sub(0, 1, w, body-detailH))
 
 	if detailH > 0 {
-		a.drawDetail(cv.sub(0, body-detailH, w, detailH))
+		a.drawDetail(cv.sub(0, 1+body-detailH, w, detailH))
 	} else {
 		a.detailRows = 0
 	}

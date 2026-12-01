@@ -31,6 +31,15 @@ func (a *App) key(ev *tcell.EventKey) {
 		return
 	}
 
+	if a.pageKey(ev) {
+		return
+	}
+
+	if a.onFeeds() {
+		a.feedKey(ev)
+		return
+	}
+
 	if a.pending != 0 {
 		p := a.pending
 		a.pending = 0
@@ -115,6 +124,8 @@ func (a *App) runeKey(r rune) {
 		a.browseAdd("")
 	case 'n':
 		a.askMake()
+	case 'f':
+		a.openFeeds()
 	case 'p':
 		a.togglePause()
 	case ' ':
@@ -144,6 +155,10 @@ func (a *App) runeKey(r rune) {
 
 // chord is a two-key command.
 func (a *App) chord(first, second rune) {
+	if a.pageChord(first, second) {
+		return
+	}
+
 	switch string([]rune{first, second}) {
 	case "gg":
 		a.moveTo(0)
@@ -414,6 +429,41 @@ var paletteCmds = []paletteCmd{
 		"n",
 		func(a *App) {
 			a.askMake()
+		},
+	},
+	{
+		cmdTorrents,
+		"[ ]",
+		func(a *App) {
+			a.showPage(pageTorrents)
+		},
+	},
+	{
+		cmdFeeds,
+		"f",
+		func(a *App) {
+			a.openFeeds()
+		},
+	},
+	{
+		cmdAddFeed,
+		"",
+		func(a *App) {
+			a.openFeeds()
+
+			if a.onFeeds() {
+				a.askFeedURL("")
+			}
+		},
+	},
+	{
+		cmdRefresh,
+		"",
+		func(a *App) {
+			if a.feeds != nil {
+				a.feeds.Refresh("")
+				a.cmd.info(msgRefreshAll)
+			}
 		},
 	},
 	{

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=bt
+GenericName=BitTorrent Client
+Comment=Download torrents and magnet links in the terminal
+Exec=bt %U
+Terminal=true
+NoDisplay=true
+Categories=Network;FileTransfer;P2P;
+MimeType=x-scheme-handler/magnet;application/x-bittorrent;
