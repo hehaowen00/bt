@@ -21,6 +21,7 @@ import (
 	"bt/ipc"
 	"bt/terminal"
 	"bt/torrent"
+	"bt/utils/resume"
 )
 
 const appDir = "bt"
@@ -234,6 +235,10 @@ func main() {
 		},
 	})
 
+	// the links given are added now and kept in the state, so bt starts again
+	// with none
+	resume.Report()
+
 	// before tcell takes the keyboard: the answer arrives on the input
 	// stream it reads
 	colours := terminal.Detect(250 * time.Millisecond)
@@ -282,13 +287,22 @@ func main() {
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
 
+	// a hang-up or kill means the terminal is going, so it is asked to start
+	// bt again; any other way out is the user ending it
+	var signalled atomic.Bool
+
 	go func() {
-		<-sigs
+		sig := <-sigs
 		signal.Stop(sigs)
+		signalled.Store(sig != syscall.SIGINT)
 		a.Quit()
 	}()
 
 	a.Run()
+
+	if !signalled.Load() {
+		resume.Clear()
+	}
 
 	if srv != nil {
 		srv.Close()

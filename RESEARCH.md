@@ -224,3 +224,12 @@ The new torrent is added to the session as complete, seeding from where
 its files are, without a recheck: the files were just hashed, and reading
 them again would double the I/O. If a file is missing or shorter by the
 time it is added, the usual check on start catches it.
+
+## Program resume, OSC 7577 (2026-12-07)
+
+The Program Resume Protocol (superlogical.com/rex/docs/build/program-resume) lets a program tell the terminal how to start it again after the terminal restarts, such as after a reboot.
+
+- The terminal puts a random token in `OSC7577_TOKEN`. Without one, nothing is sent, so other terminals see nothing.
+- A report is `ESC ] 7577 ; pid=N:time=T:argv=B64,…:cwd=B64:mac=HEX ESC \`, where `mac` is the lowercase hex SHA-256 of the body, `:`, then the token. The program path must be absolute (`os.Executable`), with at most 64 elements. A later report from the same pid replaces the earlier one.
+- `clear=1` is sent when the user ends the program, but not on a hang-up or `SIGTERM`, as those are what resuming is for. The terminal also drops a record once its owner exits.
+- The sequence goes to `/dev/tty`, so it reaches the terminal whatever the standard streams point at. The terminal shows nothing for it and sends no reply.
