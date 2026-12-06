@@ -118,8 +118,10 @@ func (a *App) runeKey(r rune) {
 		a.askCommand()
 	case 'a':
 		a.askAdd("")
+		a.fillFromClipboard(a.cmd.prompt)
 	case 'A':
 		a.askAddTo()
+		a.fillFromClipboard(a.cmd.prompt)
 	case 'o':
 		a.browseAdd("")
 	case 'n':

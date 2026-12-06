@@ -78,6 +78,8 @@ type App struct {
 	buttons  tcell.ButtonMask
 	quit     bool
 	making   bool
+
+	clipFor *prompt // the prompt waiting for the clipboard
 }
 
 type eventTick struct{ tcell.EventTime }
@@ -211,6 +213,10 @@ func (a *App) Run() {
 		case *eventMade:
 			a.made(ev)
 			a.refresh()
+		case *eventClipboard:
+			a.clipboard(ev.text)
+		case *tcell.EventClipboard:
+			a.clipboard(string(ev.Data()))
 		case *tcell.EventPaste:
 			a.pasteEvent(ev)
 		case *tcell.EventKey:
